@@ -527,7 +527,9 @@ if ($flow->loadError !== '') {
 }
 $existinginvoice = $flow->existingInvoice();
 if ($existinginvoice) {
-	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceFlowAlreadyImportedAs", $existinginvoice->getNomUrl(1)).'</div>';
+	print '<div class="info">'.$langs->transnoentitiesnoconv("EInvoiceFlowLinksExistingInvoice", $existinginvoice->getNomUrl(1)).'</div>';
+} elseif ($flow->existingInvoiceConflict() !== '') {
+	print '<div class="warning">'.$flow->existingInvoiceConflict().'</div>';
 }
 
 if ($isopen && $international) {
@@ -562,7 +564,7 @@ if ($isopen) {
 		print '<input type="hidden" name="token" value="'.newToken().'">';
 		print '<input type="hidden" name="action" value="import">';
 		print '<button type="submit" id="flowimport" class="butAction'.($blocked ? ' butActionRefused' : '').'"'.($blocked ? ' disabled' : '');
-		print ' title="'.dol_escape_htmltag($blocked ? $langs->transnoentitiesnoconv("EInvoiceImportBlocked").' '.implode(' ', $blockers) : '').'">'.$langs->trans("EInvoiceImportFlow").'</button>';
+		print ' title="'.dol_escape_htmltag($blocked ? $langs->transnoentitiesnoconv("EInvoiceImportBlocked").' '.implode(' ', $blockers) : '').'">'.$langs->trans($existinginvoice ? "EInvoiceLinkFlow" : "EInvoiceImportFlow").'</button>';
 		print '</form>';
 		// Under the button, what the screen does not say already: the lines without product have their badge
 		$shownblockers = $flow->loadError === '' ? $flow->importBlockers(false) : array();

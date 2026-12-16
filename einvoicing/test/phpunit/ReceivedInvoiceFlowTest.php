@@ -377,4 +377,47 @@ class ReceivedInvoiceFlowTest extends CommonClassTest
 		$this->assertContains((int) $this->document->id, $articles->readyToImport());
 		$this->assertSame('remembered', $this->flow()->lineMatch(array_keys($this->flow()->lines)[0])['matchtype'] ?? '');
 	}
+
+	/**
+	 * An invoice of the vendor holding the number of the document is linked when its total is the same,
+	 * whatever its lines lack, and stops the import when it is another one.
+	 *
+	 * @return	void
+	 */
+	public function testAnInvoiceAlreadyThereIsLinkedOrStopsTheImportOnItsAmount()
+	{
+		global $db, $user;
+
+		$vendor = $this->thirdparty('MyBigCompany RIF' . getmypid());
+		$this->flow()->setVendor($vendor, $user);
+		$flow = $this->flow();
+		$this->assertNull($flow->existingInvoice());
+		$this->assertCount(1, $flow->importBlockers(), 'the line without product');
+
+		require_once DOL_DOCUMENT_ROOT . '/fourn/class/fournisseur.facture.class.php';
+		$invoice = new FactureFournisseur($db);
+		$invoice->socid = $vendor->id;
+		$invoice->ref_supplier = $flow->header['documentno'];
+		$invoice->type = FactureFournisseur::TYPE_STANDARD;
+		$invoice->date = dol_now();
+		$this->assertGreaterThan(0, $invoice->create($user), (string) $invoice->error);
+		$total = (float) SupplierInvoiceHelper::announcedTotalTtc($flow->header);
+		try {
+			$db->query("UPDATE " . MAIN_DB_PREFIX . "facture_fourn SET total_ttc = " . ((float) $total) . " WHERE rowid = " . ((int) $invoice->id));
+			$flow = $this->flow();
+			$this->assertSame((int) $invoice->id, (int) $flow->existingInvoice()->id);
+			$this->assertSame('', $flow->existingInvoiceConflict());
+			$this->assertSame(array(), $flow->importBlockers());
+
+			$db->query("UPDATE " . MAIN_DB_PREFIX . "facture_fourn SET total_ttc = " . ((float) $total + 10) . " WHERE rowid = " . ((int) $invoice->id));
+			$flow = $this->flow();
+			$this->assertNull($flow->existingInvoice());
+			$this->assertNotSame('', $flow->existingInvoiceConflict());
+			$this->assertCount(2, $flow->importBlockers(), 'the amount, and the line without product');
+			$this->assertSame(array(), $flow->importBlockers(false), 'both are already on the screen');
+			$this->assertStringNotContainsString('<', $flow->importBlockers()[0]);
+		} finally {
+			$invoice->delete($user);
+		}
+	}
 }

@@ -48,6 +48,8 @@ class ReceivedInvoiceFlow
 	public $xml = '';
 	/** @var array<string,mixed>	Parsed header */
 	public $header = array();
+	/** @var ?array{socid:int,invoice:?FactureFournisseur,conflict:string}	See existingLookup() */
+	private $existing = null;
 	/** @var ?string	See refusedSourceRef() */
 	private $refusedSource = null;
 	/** @var array<string,array<string,mixed>>	Parsed lines by key, see Document::flowLineKey() */
@@ -502,8 +504,9 @@ class ReceivedInvoiceFlow
 	/**
 	 * What would make the import stop, said before it is tried.
 	 *
-	 * @param	bool		$withMissingLines	false: without the count of lines without product, a screen that
-	 *											shows it already (badge of the lines) says the rest only
+	 * @param	bool		$withMissingLines	false: without what the screen shows already, the count of lines
+	 *											without product (badge of the lines) and the invoice holding the
+	 *											same number (message above the buttons)
 	 * @return	string[]	Reasons, empty when the import can go
 	 */
 	public function importBlockers($withMissingLines = true) // @phan-suppress-current-line PhanPluginMoreSpecificActualReturnType
@@ -522,7 +525,12 @@ class ReceivedInvoiceFlow
 		if ($this->vendorLookup['res'] < 0 && !$this->vendorChosen) {
 			$reasons[] = (string) $this->vendorLookup['message'];
 		}
-		if ($this->vendorId() > 0) {
+		$conflict = $this->existingInvoiceConflict();
+		if ($conflict !== '' && $withMissingLines) {
+			$reasons[] = dol_html_entity_decode(dol_string_nohtmltag($conflict), ENT_QUOTES | ENT_HTML5);
+		}
+		// Linked to an invoice already there, whose lines are left alone: they need no product
+		if ($this->vendorId() > 0 && !$this->existingInvoice()) {
 			$missing = 0;
 			$errors = array();
 			foreach (array_keys($this->lines) as $key) {
@@ -543,29 +551,64 @@ class ReceivedInvoiceFlow
 	}
 
 	/**
-	 * Supplier invoice of the vendor already holding the number of the document.
+	 * What Dolibarr already holds under the number of the document, asked the way the import does: the
+	 * invoice the import would link to the document received, or why it would stop.
+	 *
+	 * @return	array{invoice:?FactureFournisseur,conflict:string}	'conflict' is HTML, empty when the import would not stop
+	 */
+	private function existingLookup()
+	{
+		global $langs;
+
+		$socid = $this->vendorId();
+		if ($this->existing !== null && $this->existing['socid'] === $socid) {
+			return $this->existing;
+		}
+		$this->existing = array('socid' => $socid, 'invoice' => null, 'conflict' => '');
+		if ($socid <= 0 || !is_object($this->protocol)) {
+			return $this->existing;
+		}
+
+		require_once DOL_DOCUMENT_ROOT.'/fourn/class/fournisseur.facture.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+		dol_include_once('/einvoicing/class/utils/SupplierInvoiceHelper.class.php');
+
+		$id = $this->protocol->findAlreadyImportedInvoice($this->header, $socid);
+		$invoice = new FactureFournisseur($this->db);
+		if ($id > 0) {
+			$this->existing['invoice'] = ($invoice->fetch($id) > 0) ? $invoice : null;
+		} elseif ($id < 0) {
+			$documentno = (string) ($this->header['documentno'] ?? '');
+			$conflicting = ($id == -3) ? SupplierInvoiceHelper::conflictingInvoiceByRef($documentno, $socid) : null;
+			if ($conflicting && $invoice->fetch((int) $conflicting['id']) > 0) {
+				$announced = SupplierInvoiceHelper::announcedTotalTtc($this->header) ?? 0.0;
+				$this->existing['conflict'] = $langs->transnoentitiesnoconv("EInvoiceFlowSameNumberOtherAmount", $invoice->getNomUrl(1), price($conflicting['total_ttc']), price($announced));
+			} else {
+				$this->existing['conflict'] = dol_escape_htmltag(SupplierInvoiceHelper::refLookupErrorMessage($id, $documentno, 'while checking whether it was already imported'));
+			}
+		}
+
+		return $this->existing;
+	}
+
+	/**
+	 * Supplier invoice the import would link to the document received, instead of creating one.
 	 *
 	 * @return	?FactureFournisseur
 	 */
 	public function existingInvoice()
 	{
-		require_once DOL_DOCUMENT_ROOT.'/fourn/class/fournisseur.facture.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+		return $this->existingLookup()['invoice'];
+	}
 
-		$documentno = trim((string) ($this->header['documentno'] ?? ''));
-		if ($this->vendorId() <= 0 || $documentno === '') {
-			return null;
-		}
-		$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX."facture_fourn";
-		$sql .= " WHERE fk_soc = ".$this->vendorId()." AND ref_supplier = '".$this->db->escape($documentno)."'";
-		$sql .= " AND entity IN (".getEntity('supplier_invoice').")";
-		$resql = $this->db->query($sql);
-		$obj = $resql ? $this->db->fetch_object($resql) : null;
-		if (!$obj) {
-			return null;
-		}
-		$invoice = new FactureFournisseur($this->db);
-
-		return ($invoice->fetch((int) $obj->rowid) > 0) ? $invoice : null;
+	/**
+	 * Why the number of the document makes the import stop: an invoice of the vendor holds it with another
+	 * amount, or several do.
+	 *
+	 * @return	string	HTML, empty when it does not
+	 */
+	public function existingInvoiceConflict()
+	{
+		return $this->existingLookup()['conflict'];
 	}
 
 	/**
