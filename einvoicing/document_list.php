@@ -1331,6 +1331,7 @@ $totalarray = array();
 $totalarray['nbfield'] = 0;
 require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 $companystatic = new Societe($db);
+$recognizedvendors = array();	// Thirdparties recognized on the received documents of the page, by id
 
 $imaxinloop = ($limit ? min($num, $limit) : $num);
 while ($i < $imaxinloop) {
@@ -1486,9 +1487,20 @@ while ($i < $imaxinloop) {
 						$companystatic->id = (int) $obj->thirdparty_id;
 						$companystatic->name = $obj->thirdparty_name;
 						$out = $companystatic->getNomUrl(1, '', 24);
-					} elseif (!empty($obj->thirdparty_name)) {
-						// Name written on the received document: no thirdparty is linked, so no link either
-						$out = '<span class="opacitymedium classfortooltip" title="'.dol_escape_htmltag(dol_escape_htmltag((string) $obj->thirdparty_name).'<br>'.$langs->trans("EInvoiceVendorNameFromDocument")).'">'.dol_escape_htmltag((string) $obj->thirdparty_name).'</span>';
+					} elseif ($object->flow_type == 'SupplierInvoice' && $object->flow_direction == 'In') {
+						// The invoice is not in Dolibarr: the thirdparty the import would take, as the document identifies it
+						$vendor = is_object($provider) ? $provider->collectedFlowVendor($object) : array('socid' => 0, 'name' => '');
+						if ($vendor['socid'] > 0 && !isset($recognizedvendors[$vendor['socid']])) {
+							$recognizedvendors[$vendor['socid']] = new Societe($db);
+							$recognizedvendors[$vendor['socid']]->fetch($vendor['socid']);
+						}
+						$vendorname = ((string) $obj->thirdparty_name !== '') ? (string) $obj->thirdparty_name : $vendor['name'];
+						if ($vendor['socid'] > 0 && $recognizedvendors[$vendor['socid']]->id > 0) {
+							$out = $recognizedvendors[$vendor['socid']]->getNomUrl(1, '', 24);
+						} elseif ($vendorname !== '') {
+							// No thirdparty is recognized: the name written on the document, so without link
+							$out = '<span class="opacitymedium classfortooltip" title="'.dol_escape_htmltag(dol_escape_htmltag($vendorname).'<br>'.$langs->trans("EInvoiceVendorNameFromDocument")).'">'.dol_escape_htmltag($vendorname).'</span>';
+						}
 					}
 					print $out;
 				} elseif ($key == 'fk_element_type') {

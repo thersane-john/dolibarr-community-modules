@@ -2002,6 +2002,20 @@ abstract class AbstractPDPProvider
 	}
 
 	/**
+	 * Invoice XML kept on a row of the journal. Read one row at a time: it can be large.
+	 *
+	 * @param	int		$rowid		Row of the journal
+	 * @return	string				Empty when the row keeps none
+	 */
+	private function journalXml($rowid)
+	{
+		$resql = $this->db->query("SELECT xml_data FROM ".MAIN_DB_PREFIX."einvoicing_document WHERE rowid = ".((int) $rowid));
+		$obj = $resql ? $this->db->fetch_object($resql) : null;
+
+		return $obj ? (string) $obj->xml_data : '';
+	}
+
+	/**
 	 * Record the name of the vendor of the flows collected before the journal kept it. The access point
 	 * is not called: the name is read from the stored documents, or from the XML kept on the row.
 	 *
@@ -2035,14 +2049,7 @@ abstract class AbstractPDPProvider
 
 		$nb = 0;
 		foreach ($records as $record) {
-			// Read one row at a time: the XML of an invoice can be large
-			$xml = '';
-			$resql = $this->db->query("SELECT xml_data FROM ".MAIN_DB_PREFIX."einvoicing_document WHERE rowid = ".((int) $record->rowid));
-			if ($resql) {
-				$obj = $this->db->fetch_object($resql);
-				$xml = $obj ? (string) $obj->xml_data : '';
-				$this->db->free($resql);
-			}
+			$xml = $this->journalXml((int) $record->rowid);
 			if ($this->recordFlowVendorName((int) $record->rowid, (string) $record->flow_id, (string) $record->flow_type, (string) $record->flow_direction, $xml)) {
 				$nb++;
 			}
@@ -2264,6 +2271,40 @@ abstract class AbstractPDPProvider
 		}
 
 		return '';
+	}
+
+	/**
+	 * Vendor of a received supplier invoice that is not in Dolibarr: the thirdparty the import would
+	 * take, found on the identifiers of the document as the import finds it, and the name the document
+	 * gives. Read from what is stored: the access point is not called, and nothing is written.
+	 *
+	 * @param	Document	$document	Row of the reception journal
+	 * @return	array{socid:int,name:string}	socid 0 when no thirdparty is recognized, name empty when the document cannot be read
+	 */
+	public function collectedFlowVendor(Document $document)
+	{
+		$vendor = array('socid' => 0, 'name' => '');
+		if ($document->flow_type !== 'SupplierInvoice' || $document->flow_direction !== 'In' || $document->provider !== $this->journalProviderName()) {
+			return $vendor;
+		}
+		$header = $this->collectedFlowHeader((string) $document->flow_id);
+		if (empty($header)) {
+			$xml = $this->journalXml((int) $document->id);
+			$header = ($xml !== '') ? $this->readInvoiceHeader($xml) : array();
+		}
+		if (empty($header)) {
+			return $vendor;
+		}
+		$vendor['name'] = trim((string) ($header['sellername'] ?? ''));
+
+		$protocolManager = new ProtocolManager($this->db);
+		$protocol = $protocolManager->getProtocol('CII');	// The lookup reads the parsed header, whatever the syntax it comes from
+		if ($protocol instanceof CIIProtocol) {
+			$found = $protocol->findThirdpartyFromEInvoiceSeller($header);
+			$vendor['socid'] = max(0, (int) $found['res']);
+		}
+
+		return $vendor;
 	}
 
 	/**
