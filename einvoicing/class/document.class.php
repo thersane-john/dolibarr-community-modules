@@ -181,6 +181,7 @@ class Document extends CommonObject
 		"processing_message" => array("type" => "text", "label" => "EInvoiceProcessingMessage", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 161, 'notnull' => 0, "visible" => "-1", "comment" => "Last message of the processing, the business error to solve"),
 		"nb_attempts" => array("type" => "integer", "label" => "EInvoiceProcessingAttempts", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 162, 'notnull' => 0, "visible" => "-1", "comment" => "Number of processing attempts"),
 		"date_lastattempt" => array("type" => "datetime", "label" => "EInvoiceProcessingLastAttempt", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 163, 'notnull' => 0, "visible" => "-1", "comment" => "Date of the last processing attempt"),
+		"vendor_name" => array("type" => "varchar(255)", "label" => "EInvoiceVendorName", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 137, 'notnull' => 0, "visible" => "3", "noteditable" => "1", "comment" => "Name of the vendor as the received supplier invoice gives it"),
 		//"status" => array("type" => "integer", "label" => "Status", "enabled" => "1", 'position' => 2000, 'notnull' => 1, "visible" => "0", "index" => "1", "arrayofkeyval" => array("0" => "Brouillon", "1" => "Valid&eacute;", "9" => "Annul&eacute;"), "validate" => "1",),
 	);
 	public $rowid;
@@ -230,6 +231,10 @@ class Document extends CommonObject
 	 * @var null|int|string	Date of the last processing attempt
 	 */
 	public $date_lastattempt;
+	/**
+	 * @var ?string		Name of the vendor as the received supplier invoice gives it, empty when it gives none
+	 */
+	public $vendor_name;
 	// END MODULEBUILDER PROPERTIES
 
 	// Contains raw XML content (/!\ may not be identical to original XML content from AP file because it can be partially cleaned (like attachment files) to preserve XML size stored in database)
@@ -1380,7 +1385,7 @@ class Document extends CommonObject
 		// that looks like HTML.
 		if (in_array($key, array('recap', 'cdar_lifecycle_label', 'cdar_reason_desc', 'cdar_reason_detail', 'ack_status', 'ack_reason_code', 'ack_info',
 			'flow_id', 'call_id', 'provider', 'flow_type', 'flow_direction', 'flow_syntax', 'flow_profile', 'processing_rule', 'fk_element_type',
-			'cdar_lifecycle_code', 'cdar_reason_code', 'response_for_debug', 'processing_status', 'processing_message'), true)) {
+			'cdar_lifecycle_code', 'cdar_reason_code', 'response_for_debug', 'processing_status', 'processing_message', 'vendor_name'), true)) {
 			$value = einvoicingSafeMessageHtml((string) $value);
 		}
 

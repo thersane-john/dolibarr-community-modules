@@ -428,3 +428,7 @@ ALTER TABLE llx_einvoicing_document ADD INDEX idx_einvoicing_document_processing
 -- One record per flow. Not created while duplicates written by concurrent synchronizations remain: the setup
 -- page lists them, and the synchronization still checks before inserting.
 ALTER TABLE llx_einvoicing_document ADD UNIQUE INDEX uk_einvoicing_document_flow (entity, provider, flow_id);
+
+-- Name of the vendor of a received supplier invoice, for the flows whose invoice is not in Dolibarr. NULL: not read yet,
+-- the next synchronization reads it from the documents already stored.
+ALTER TABLE llx_einvoicing_document ADD COLUMN vendor_name varchar(255) DEFAULT NULL;

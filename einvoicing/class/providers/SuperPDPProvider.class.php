@@ -2020,6 +2020,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 		// earlier run could not finish.
 		if ($error == 0) {
 			$this->collectPendingFlowDocuments();
+			$this->recordMissingVendorNames();
 			$processing = $this->processCollectedFlows($call_id, $maxToProcess);
 			$error += $processing['error'];
 			$syncedFlows = $processing['synced'];

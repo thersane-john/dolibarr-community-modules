@@ -468,11 +468,12 @@ $sql .= $hookmanager->resPrint;
 $sql = preg_replace('/,\s*$/', '', $sql);
 
 // Virtual "thirdparty_name"/"thirdparty_id" columns resolved from the linked invoice (display + sort of the Tiers column)
+// A received invoice that is not in Dolibarr has no thirdparty yet: the name its document gives stands in, without id.
 // Two LEFT JOINs are added in the FROM clause: one toward the customer invoice (facture) and one toward the supplier
 // invoice (facture_fourn), each joined to its societe. COALESCE picks whichever side matches the fk_element_type.
 if ($showthirdpartycol) {
 	$sql .= ", COALESCE(soc.rowid, socf.rowid, 0) as thirdparty_id";
-	$sql .= ", COALESCE(soc.nom, socf.nom, '') as thirdparty_name";
+	$sql .= ", COALESCE(soc.nom, socf.nom, t.vendor_name, '') as thirdparty_name";
 }
 
 $sqlfields = $sql; // $sql fields to remove for count total
@@ -580,10 +581,12 @@ if ($socid) {
 */
 //$sql.= dolSqlDateFilter("t.field", $search_xxxday, $search_xxxmonth, $search_xxxyear);
 // Add where from extra fields
-// Filter on thirdparty resolved from the linked invoice (facture / facture fournisseur)
+// Filter on thirdparty resolved from the linked invoice (facture / facture fournisseur), or on the name
+// of the vendor read from the document where the list shows it, so when no invoice gives a thirdparty
 if ($showthirdpartycol && $search_thirdparty != '') {
 	$sql .= " AND (".natural_search("soc.nom", $search_thirdparty, 0, 1);
-	$sql .= " OR ".natural_search("socf.nom", $search_thirdparty, 0, 1).")";
+	$sql .= " OR ".natural_search("socf.nom", $search_thirdparty, 0, 1);
+	$sql .= " OR (soc.rowid IS NULL AND socf.rowid IS NULL AND ".natural_search("t.vendor_name", $search_thirdparty, 0, 1)."))";
 }
 include DOL_DOCUMENT_ROOT.'/core/tpl/extrafields_list_search_sql.tpl.php';
 // Add where from hooks
@@ -1483,6 +1486,9 @@ while ($i < $imaxinloop) {
 						$companystatic->id = (int) $obj->thirdparty_id;
 						$companystatic->name = $obj->thirdparty_name;
 						$out = $companystatic->getNomUrl(1, '', 24);
+					} elseif (!empty($obj->thirdparty_name)) {
+						// Name written on the received document: no thirdparty is linked, so no link either
+						$out = '<span class="opacitymedium classfortooltip" title="'.dol_escape_htmltag(dol_escape_htmltag((string) $obj->thirdparty_name).'<br>'.$langs->trans("EInvoiceVendorNameFromDocument")).'">'.dol_escape_htmltag((string) $obj->thirdparty_name).'</span>';
 					}
 					print $out;
 				} elseif ($key == 'fk_element_type') {
