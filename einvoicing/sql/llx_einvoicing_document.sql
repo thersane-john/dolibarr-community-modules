@@ -51,6 +51,7 @@ CREATE TABLE llx_einvoicing_document(
 	processing_status varchar(16) DEFAULT NULL,	-- received, docs_pending, processing, imported, error
 	processing_message text DEFAULT NULL,		-- Last readable message of the processing (business error, action to do)
 	nb_attempts integer DEFAULT 0,				-- Number of processing attempts
-	date_lastattempt datetime DEFAULT NULL		-- Date of the last processing attempt
+	date_lastattempt datetime DEFAULT NULL,		-- Date of the last processing attempt
+	vendor_name varchar(255) DEFAULT NULL		-- Name of the vendor as the received supplier invoice gives it, NULL when not read yet
 	-- END MODULEBUILDER FIELDS
 ) ENGINE=innodb;

@@ -437,3 +437,7 @@ INSERT INTO llx_einvoicing_document (date_creation, fk_user_creat, status, flow_
 SELECT sp.date_creation, sp.fk_user_creat, 0, sp.flow_id, sp.flow_type, sp.flow_direction, sp.tracking_idref, sp.flow_updatedat, COALESCE(sp.flow_updatedat, sp.date_creation), sp.provider, sp.entity, 'docs_pending', sp.nb_attempts, sp.date_lastattempt
 FROM llx_einvoicing_sync_pending as sp
 WHERE sp.status = 0 AND NOT EXISTS (SELECT d.rowid FROM llx_einvoicing_document as d WHERE d.entity = sp.entity AND d.provider = sp.provider AND d.flow_id = sp.flow_id);
+
+-- Name of the vendor of a received supplier invoice, for the flows whose invoice is not in Dolibarr. NULL: not read yet,
+-- the next synchronization reads it from the documents already stored.
+ALTER TABLE llx_einvoicing_document ADD COLUMN vendor_name varchar(255) DEFAULT NULL;

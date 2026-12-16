@@ -1969,6 +1969,7 @@ abstract class AbstractPDPProvider
 		$complete = $this->collectFlowDocuments($flowId, (string) $document->flow_type, (string) $document->flow_direction);
 		if ($complete) {
 			$this->setJournalStatus((int) $document->id, Document::PROCESSING_RECEIVED, null);
+			$this->recordFlowVendorName((int) $document->id, $flowId, (string) $document->flow_type, (string) $document->flow_direction);
 		}
 
 		return array('res' => 1, 'message' => 'Flow '.$flowId.' collected'.($complete ? '' : ', its documents are not available yet'));
@@ -2003,7 +2004,92 @@ abstract class AbstractPDPProvider
 
 		if ($status == Document::PROCESSING_DOCS_PENDING && $this->collectFlowDocuments($flowId, (string) $record->flow_type, (string) $record->flow_direction)) {
 			$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_RECEIVED, null);
+			$this->recordFlowVendorName((int) $record->rowid, $flowId, (string) $record->flow_type, (string) $record->flow_direction);
 		}
+	}
+
+	/**
+	 * Keep in the journal the name of the vendor of a received supplier invoice, as its document gives it.
+	 *
+	 * The flow list shows it as long as no invoice of Dolibarr gives the thirdparty. An empty name is
+	 * recorded too when the document gives none, so that it is not read again on each synchronization.
+	 *
+	 * @param	int		$rowid			Row of the journal
+	 * @param	string	$flowId			Flow identifier
+	 * @param	string	$flowType		Flow type
+	 * @param	string	$flowDirection	'In' or 'Out'
+	 * @param	string	$xml			Invoice XML kept on the row, read when no document is stored any more
+	 * @return	bool					True when a name was found and recorded
+	 */
+	protected function recordFlowVendorName($rowid, $flowId, $flowType, $flowDirection, $xml = '')
+	{
+		if ($flowType !== 'SupplierInvoice' || $flowDirection !== 'In') {
+			return false;
+		}
+		$header = $this->collectedFlowHeader($flowId);
+		if (empty($header) && $xml !== '') {
+			$header = $this->readInvoiceHeader($xml);
+		}
+		$name = trim((string) ($header['sellername'] ?? ''));
+		if ($name === '') {
+			$name = trim((string) ($header['sellerTradingName'] ?? ''));
+		}
+
+		$sql = "UPDATE ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " SET vendor_name = '".$this->db->escape(dol_substr($name, 0, 255))."'";
+		$sql .= " WHERE rowid = ".((int) $rowid);
+
+		return $this->db->query($sql) && $name !== '';
+	}
+
+	/**
+	 * Record the name of the vendor of the flows collected before the journal kept it. The access point
+	 * is not called: the name is read from the stored documents, or from the XML kept on the row.
+	 *
+	 * Only the flows whose supplier invoice is not in Dolibarr are read, the others show its thirdparty.
+	 *
+	 * @param	int		$max	Maximum number of flows read by one call
+	 * @return	int				Number of names recorded
+	 */
+	protected function recordMissingVendorNames($max = 200)
+	{
+		global $conf;
+
+		$sql = "SELECT d.rowid, d.flow_id, d.flow_type, d.flow_direction FROM ".MAIN_DB_PREFIX."einvoicing_document as d";
+		$sql .= " LEFT JOIN ".MAIN_DB_PREFIX."facture_fourn as ff ON (d.fk_element_type = 'invoice_supplier' AND ff.rowid = d.fk_element_id)";
+		$sql .= " WHERE d.entity = ".((int) $conf->entity);
+		$sql .= " AND d.provider = '".$this->db->escape($this->journalProviderName())."'";
+		$sql .= " AND d.flow_type = 'SupplierInvoice' AND d.flow_direction = 'In'";
+		$sql .= " AND d.vendor_name IS NULL AND ff.rowid IS NULL";
+		$sql .= " AND (d.processing_status IS NULL OR d.processing_status <> '".$this->db->escape(Document::PROCESSING_DOCS_PENDING)."')";
+		$sql .= " ORDER BY d.rowid DESC";
+		$sql .= $this->db->plimit($max);
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			return 0;
+		}
+		$records = array();
+		while ($obj = $this->db->fetch_object($resql)) {
+			$records[] = $obj;
+		}
+		$this->db->free($resql);
+
+		$nb = 0;
+		foreach ($records as $record) {
+			// Read one row at a time: the XML of an invoice can be large
+			$xml = '';
+			$resql = $this->db->query("SELECT xml_data FROM ".MAIN_DB_PREFIX."einvoicing_document WHERE rowid = ".((int) $record->rowid));
+			if ($resql) {
+				$obj = $this->db->fetch_object($resql);
+				$xml = $obj ? (string) $obj->xml_data : '';
+				$this->db->free($resql);
+			}
+			if ($this->recordFlowVendorName((int) $record->rowid, (string) $record->flow_id, (string) $record->flow_type, (string) $record->flow_direction, $xml)) {
+				$nb++;
+			}
+		}
+
+		return $nb;
 	}
 
 	/**
@@ -2212,6 +2298,9 @@ abstract class AbstractPDPProvider
 			}
 			// What belongs to the row as a row is kept, everything said about the flow is taken.
 			$ownfields = array('rowid', 'entity', 'date_creation', 'tms', 'fk_user_creat', 'fk_user_modif', 'nb_attempts', 'date_lastattempt');
+			if ((string) $document->vendor_name === '') {
+				$ownfields[] = 'vendor_name';	// Read when the flow was collected, the processing does not give it
+			}
 			foreach (array_keys($record->fields) as $field) {
 				if (!in_array($field, $ownfields)) {
 					$record->$field = $document->$field;
@@ -2244,36 +2333,62 @@ abstract class AbstractPDPProvider
 	 */
 	protected function collectedFlowVendorKey($flowId)
 	{
-		$protocolManager = new ProtocolManager($this->db);
-		foreach (array('Converted', 'Original') as $docType) {
-			$stored = $this->readStoredFlowDocument($flowId, $docType);
-			if (empty($stored['response'])) {
-				continue;
-			}
-			$protocolName = $protocolManager->detectProtocolFromContent($stored['response']);
-			$protocol = $protocolName ? $protocolManager->getProtocol($protocolName) : null;
-			if (empty($protocol)) {
-				continue;
-			}
-			$reason = '';
-			$payload = $this->readableInvoicePayload($stored['response'], $protocol, $protocolManager, $reason);
-			if ($payload === null) {
-				continue;
-			}
-			try {
-				$header = $protocol->parseInvoiceHeader($payload);
-			} catch (Throwable $e) {
-				continue;
-			}
-			foreach (array('id:' => 'sellerLegalOrgId', 'vat:' => 'sellervatnumber', 'name:' => 'sellername') as $prefix => $key) {
-				$value = strtolower(trim((string) ($header[$key] ?? '')));
-				if ($value !== '') {
-					return $prefix.$value;
-				}
+		$header = $this->collectedFlowHeader($flowId);
+		foreach (array('id:' => 'sellerLegalOrgId', 'vat:' => 'sellervatnumber', 'name:' => 'sellername') as $prefix => $key) {
+			$value = strtolower(trim((string) ($header[$key] ?? '')));
+			if ($value !== '') {
+				return $prefix.$value;
 			}
 		}
 
 		return '';
+	}
+
+	/**
+	 * Header of a collected supplier invoice, read from the first of its stored documents that names a seller.
+	 *
+	 * @param	string	$flowId			Flow identifier
+	 * @return	array<string,mixed>		Parsed header, empty when no stored document can be read
+	 */
+	protected function collectedFlowHeader($flowId)
+	{
+		foreach (array('Converted', 'Original') as $docType) {
+			$stored = $this->readStoredFlowDocument($flowId, $docType);
+			$header = empty($stored['response']) ? array() : $this->readInvoiceHeader((string) $stored['response']);
+			foreach (array('sellerLegalOrgId', 'sellervatnumber', 'sellername') as $key) {
+				if (trim((string) ($header[$key] ?? '')) !== '') {
+					return $header;
+				}
+			}
+		}
+
+		return array();
+	}
+
+	/**
+	 * Header of an e-invoice, whatever its syntax.
+	 *
+	 * @param	string	$content		Content of the document (XML, or PDF holding one)
+	 * @return	array<string,mixed>		Parsed header, empty when the document cannot be read
+	 */
+	protected function readInvoiceHeader($content)
+	{
+		$protocolManager = new ProtocolManager($this->db);
+		$protocolName = $protocolManager->detectProtocolFromContent($content);
+		$protocol = $protocolName ? $protocolManager->getProtocol($protocolName) : null;
+		if (empty($protocol)) {
+			return array();
+		}
+		$reason = '';
+		$payload = $this->readableInvoicePayload($content, $protocol, $protocolManager, $reason);
+		if ($payload === null) {
+			return array();
+		}
+		try {
+			return $protocol->parseInvoiceHeader($payload);
+		} catch (Throwable $e) {
+			return array();
+		}
 	}
 
 	/**

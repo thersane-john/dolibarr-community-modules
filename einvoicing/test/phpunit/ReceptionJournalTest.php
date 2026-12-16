@@ -591,4 +591,80 @@ XML;
 		$this->assertSame(1, $provider->call('removeOrphanStoredFlowFiles'));
 		$this->assertDirectoryDoesNotExist(Document::flowStorageDir('TESTJOURNAL', $flow['flowId']));
 	}
+
+	/**
+	 * A CII invoice naming its seller.
+	 *
+	 * @param	string	$name	Name of the seller
+	 * @return	string
+	 */
+	private function cii($name)
+	{
+		$xml = (string) file_get_contents(__DIR__ . '/../samples/SPECIMEN-doli_ok.cii.xml');
+
+		return (string) preg_replace('/(<ram:SellerTradeParty>.*?<ram:Name>)[^<]*/s', '${1}' . htmlspecialchars($name, ENT_XML1), $xml, 1);
+	}
+
+	/**
+	 * Name of the vendor stored on the row of a flow.
+	 *
+	 * @param	string	$flowId		Flow
+	 * @return	?string
+	 */
+	private function vendorName($flowId)
+	{
+		global $db;
+
+		$obj = $db->fetch_object($db->query("SELECT vendor_name FROM " . MAIN_DB_PREFIX . "einvoicing_document WHERE provider = 'TESTJOURNAL' AND flow_id = '" . $db->escape($flowId) . "'"));
+
+		return $obj->vendor_name;
+	}
+
+	/**
+	 * The vendor is named as soon as the flow is collected, and still is once it is processed.
+	 *
+	 * @return	void
+	 */
+	public function testTheVendorNameIsKeptFromTheCollectToTheProcessing()
+	{
+		$provider = $this->provider();
+		$flow = $this->flow($provider, 'vendor', 'SupplierInvoice', array('Converted' => $this->cii("L'Acier & Fils")));
+		$this->assertSame(1, $provider->collectFlow($flow)['res']);
+		$this->assertSame("L'Acier & Fils", $this->vendorName($flow['flowId']));
+
+		$provider->call('processCollectedFlows', array(null));
+		$this->assertSame(Document::PROCESSING_IMPORTED, $provider->fetchJournalRecord($flow['flowId'])->processing_status);
+		$this->assertSame("L'Acier & Fils", $this->vendorName($flow['flowId']));
+	}
+
+	/**
+	 * A flow collected before the journal kept the name gets it from what is stored, without calling the
+	 * access point: from its documents, or from the XML of its row once they are removed. One that names
+	 * nobody is read once only.
+	 *
+	 * @return	void
+	 */
+	public function testTheMissingVendorNamesAreReadFromWhatIsStored()
+	{
+		global $db;
+
+		$provider = $this->provider();
+		$stored = $this->flow($provider, 'olddocs', 'SupplierInvoice', array('Converted' => $this->cii('Vendor Docs')));
+		$xmlonly = $this->flow($provider, 'oldxml', 'SupplierInvoice', array('Converted' => $this->cii('Vendor Xml')));
+		$unnamed = $this->flow($provider, 'unnamed');
+		foreach (array($stored, $xmlonly, $unnamed) as $flow) {
+			$provider->collectFlow($flow);
+		}
+		Document::deleteStoredFlowFiles('TESTJOURNAL', $xmlonly['flowId']);
+		$db->query("UPDATE " . MAIN_DB_PREFIX . "einvoicing_document SET vendor_name = NULL WHERE provider = 'TESTJOURNAL'");
+		$db->query("UPDATE " . MAIN_DB_PREFIX . "einvoicing_document SET xml_data = '" . $db->escape($this->cii('Vendor Xml')) . "' WHERE provider = 'TESTJOURNAL' AND flow_id = '" . $db->escape($xmlonly['flowId']) . "'");
+		$provider->calls = array();
+
+		$this->assertSame(2, $provider->call('recordMissingVendorNames'));
+		$this->assertSame('Vendor Docs', $this->vendorName($stored['flowId']));
+		$this->assertSame('Vendor Xml', $this->vendorName($xmlonly['flowId']));
+		$this->assertSame('', $this->vendorName($unnamed['flowId']));
+		$this->assertSame(array(), $provider->calls);
+		$this->assertSame(0, $provider->call('recordMissingVendorNames'));
+	}
 }
