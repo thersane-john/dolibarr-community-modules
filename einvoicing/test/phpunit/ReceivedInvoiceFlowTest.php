@@ -248,6 +248,7 @@ class ReceivedInvoiceFlowTest extends CommonClassTest
 		$product = $this->product('RIF-PRODUCT');
 		$this->assertTrue($flow->setLineProduct($keys[0], (int) $product->id));
 		$this->assertSame('chosen', $flow->lineMatch($keys[0])['matchtype'] ?? '');
+		$this->assertStringContainsString('<div class="flowproductlabel small">RIF-PRODUCT</div>', $flow->renderProductCell($keys[0], true, true), 'its label, not only its reference');
 
 		// The line of the sample has no vendor reference nor GTIN: its product is remembered on its label
 		$remember = $flow->rememberKey($keys[0]);
