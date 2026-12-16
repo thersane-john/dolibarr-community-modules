@@ -2148,7 +2148,7 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 		$sql = 'SELECT lc.lc_status FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lc';
 		$sql .= " WHERE lc.element_type = 'invoice_supplier' AND lc.element_id = f.rowid";
 		$sql .= " AND lc.lc_validation_status = 'Ok'";
-		$sql .= ' ORDER BY lc.rowid DESC LIMIT 1';
+		$sql .= ' ORDER BY lc.' . str_replace(', ', ', lc.', EInvoicing::LIFECYCLE_LATEST_FIRST) . ' LIMIT 1';
 
 		return $sql;
 	}
@@ -2755,7 +2755,7 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			if (empty($parameters['arrayfields']['pdp_lcstatus']) || !empty($parameters['arrayfields']['pdp_lcstatus']['checked'])) {
 				$einvoicing = new EInvoicing($db);
 				$currentStatusDetails = $obj->pdp_lcstatus ? $einvoicing->getStatusLabel((int) $obj->pdp_lcstatus, 'invoice_supplier') : '-';
-				print '<td class="center tdoverflowmax100" title="' . dolPrintHTMLForAttribute($currentStatusDetails) . '">';
+				print '<td class="center tdoverflowmax200" title="' . dolPrintHTMLForAttribute($currentStatusDetails) . '">';
 				print $obj->pdp_lcstatus ? $einvoicing->getStatusBadge((int) $obj->pdp_lcstatus, 'invoice_supplier') : '-';
 				print '</td>';
 				if (isset($parameters['i']) && empty($parameters['i'])) {
