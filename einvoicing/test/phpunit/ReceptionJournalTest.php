@@ -697,6 +697,10 @@ XML;
 
 		$this->assertGreaterThan(0, $socid);
 		$this->assertSame(array('socid' => $socid, 'name' => 'Name On Invoice'), $vendor);
+
+		// The thirdparty a user chose for this invoice comes first
+		Document::writeFlowChoices('TESTJOURNAL', $flow['flowId'], array('socid' => 987654));
+		$this->assertSame(987654, $provider->collectedFlowVendor($document)['socid']);
 		$this->assertSame(array(), $provider->calls);
 	}
 }

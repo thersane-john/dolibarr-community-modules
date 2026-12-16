@@ -2381,6 +2381,10 @@ abstract class AbstractPDPProvider
 			$found = $protocol->findThirdpartyFromEInvoiceSeller($header);
 			$vendor['socid'] = max(0, (int) $found['res']);
 		}
+		$choices = Document::readFlowChoices((string) $document->provider, (string) $document->flow_id);
+		if (!empty($choices['socid'])) {
+			$vendor['socid'] = (int) $choices['socid'];	// Chosen by a user for this invoice: the import takes it first
+		}
 
 		return $vendor;
 	}
