@@ -667,4 +667,36 @@ XML;
 		$this->assertSame(array(), $provider->calls);
 		$this->assertSame(0, $provider->call('recordMissingVendorNames'));
 	}
+
+	/**
+	 * The vendor of a collected invoice is the thirdparty carrying the identifiers of the document, and
+	 * only its name when no thirdparty does. The access point is not called.
+	 *
+	 * @return	void
+	 */
+	public function testTheVendorOfACollectedInvoiceIsRecognizedOnItsIdentifiers()
+	{
+		global $db;
+
+		$siren = '97' . str_pad((string) (getmypid() % 10000000), 7, '0', STR_PAD_LEFT);
+		$cii = str_replace(array('000000002', 'FR12345678'), array($siren, 'FR99' . $siren), $this->cii('Name On Invoice'));
+		$provider = $this->provider();
+		$flow = $this->flow($provider, 'recognized', 'SupplierInvoice', array('Converted' => $cii));
+		$provider->collectFlow($flow);
+		$provider->calls = array();
+		$document = new Document($db);
+		$this->assertGreaterThan(0, $document->fetch((int) $provider->fetchJournalRecord($flow['flowId'])->rowid));
+
+		$this->assertSame(array('socid' => 0, 'name' => 'Name On Invoice'), $provider->collectedFlowVendor($document));
+
+		$db->begin();
+		$db->query("INSERT INTO " . MAIN_DB_PREFIX . "societe (nom, entity, siren, fournisseur, status, datec) VALUES ('Thirdparty Of The Test', 1, '" . $db->escape($siren) . "', 1, 1, '" . $db->idate(dol_now()) . "')");
+		$socid = (int) $db->last_insert_id(MAIN_DB_PREFIX . 'societe');
+		$vendor = $provider->collectedFlowVendor($document);
+		$db->rollback();
+
+		$this->assertGreaterThan(0, $socid);
+		$this->assertSame(array('socid' => $socid, 'name' => 'Name On Invoice'), $vendor);
+		$this->assertSame(array(), $provider->calls);
+	}
 }
